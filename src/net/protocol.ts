@@ -1,4 +1,4 @@
-import type { Persona } from '@/game/types';
+import type { Persona } from '../game/types';
 
 /** 실시간 멀티플레이 서버와 브라우저가 주고받는 메시지 형식 */
 
@@ -43,22 +43,30 @@ export interface RoomSummary {
 
 export type Ack<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
 
-export interface ClientToServer {
-  'room:create': (p: { playerId: string; name: string }, ack: (r: Ack<{ code: string }>) => void) => void;
-  'room:join': (p: { playerId: string; name: string; code: string }, ack: (r: Ack<{ code: string }>) => void) => void;
-  'room:leave': (ack: (r: Ack) => void) => void;
-  'room:addAi': (ack: (r: Ack) => void) => void;
-  'room:removeSeat': (seatId: string, ack: (r: Ack) => void) => void;
-  'room:setAnonymous': (value: boolean, ack: (r: Ack) => void) => void;
-  /** 로비 화면에 있는 동안 방 목록을 받는다 */
-  'lobby:watch': (on: boolean) => void;
-}
+/** 실시간 서버 경로: /parties/room/<방 코드>, /parties/lobby/main */
+export const PARTY_ROOM = 'room';
+export const PARTY_LOBBY = 'lobby';
+export const LOBBY_NAME = 'main';
 
-export interface ServerToClient {
-  'room:state': (room: RoomView) => void;
-  'room:closed': (reason: string) => void;
-  'lobby:rooms': (rooms: RoomSummary[]) => void;
-}
+/** 대기실(방) 소켓으로 보내는 요청. id 가 있으면 같은 id 로 ack 가 돌아온다. */
+export type RoomRequest =
+  | { id?: number; type: 'addAi' }
+  | { id?: number; type: 'removeSeat'; seatId: string }
+  | { id?: number; type: 'setAnonymous'; value: boolean }
+  | { id?: number; type: 'leave' };
+
+export type RoomMessage =
+  | { type: 'state'; room: RoomView }
+  | { type: 'ack'; id: number; ok: boolean; error?: string }
+  /** 들어갈 수 없을 때. 받은 뒤 서버가 연결을 끊는다. */
+  | { type: 'fatal'; error: string };
+
+/** 로비 소켓으로 보내는 요청 */
+export type LobbyRequest = { id: number; type: 'create'; playerId: string; name: string };
+
+export type LobbyMessage =
+  | { type: 'rooms'; rooms: RoomSummary[] }
+  | { type: 'ack'; id: number; ok: boolean; code?: string; error?: string };
 
 /** 입력한 방 코드를 대문자로 바꾸고 쓰지 않는 글자를 지운다. */
 export function normalizeCode(input: string): string {

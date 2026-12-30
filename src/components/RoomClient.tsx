@@ -1,68 +1,71 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 import { PERSONAS } from '@/game/ai';
-import { getPlayerId, getSavedName, getSocket, onConnection, request, saveName } from '@/net/client';
-import { MAX_SEATS, MIN_PLAYERS, NAME_MAX, cleanName, normalizeCode, type Ack, type RoomView, type SeatView } from '@/net/protocol';
+import { connectRoom, getPlayerId, getSavedName, onConnection, saveName, type NoId } from '@/net/client';
+import { MAX_SEATS, MIN_PLAYERS, NAME_MAX, cleanName, normalizeCode, type RoomMessage, type RoomRequest, type RoomView, type SeatView } from '@/net/protocol';
 
 const SEAT_COLORS = ['#3479B4', '#A0692F', '#2F8A59', '#6A44A3', '#8E4A24', '#A63A5C'];
+
+type Conn = ReturnType<typeof connectRoom>;
 
 /** 대기실: 방 코드 공유, 자리 목록, 방장의 AI 추가 · 익명 모드 설정 */
 export function RoomClient() {
   const router = useRouter();
-  const params = useParams<{ code: string }>();
-  const code = normalizeCode(String(params.code ?? ''));
+  const params = useSearchParams();
+  const code = normalizeCode(params.get('code') ?? '');
 
   const [me, setMe] = useState('');
   const [name, setName] = useState('');
-  const [askName, setAskName] = useState(false);
+  const [nick, setNick] = useState<string | null>(null); // 이 닉네임으로 접속한다
   const [room, setRoom] = useState<RoomView | null>(null);
   const [connected, setConnected] = useState(false);
   const [fatal, setFatal] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
-  const joinedName = useRef('');
-
-  const join = useCallback(async (nick: string) => {
-    const r = await request<Ack<{ code: string }>>((ack) =>
-      getSocket().emit('room:join', { playerId: getPlayerId(), name: nick, code }, ack));
-    if (r.ok) { joinedName.current = nick; setAskName(false); setFatal(''); }
-    else setFatal(r.error);
-  }, [code]);
+  const conn = useRef<Conn | null>(null);
 
   useEffect(() => {
     setMe(getPlayerId());
     const saved = getSavedName();
     setName(saved);
-    const s = getSocket();
-    const onState = (v: RoomView) => { if (v.code === code) setRoom(v); };
-    const onConnect = () => {
-      const nick = joinedName.current || getSavedName();
-      if (nick) void join(nick);
-      else setAskName(true);
-    };
-    s.on('room:state', onState);
-    s.on('connect', onConnect);
-    if (s.connected) onConnect();
-    const offConn = onConnection(setConnected);
-    return () => { s.off('room:state', onState); s.off('connect', onConnect); offConn(); };
-  }, [code, join]);
+    setNick(saved || '');
+  }, []);
 
-  const act = async (send: (ack: (r: Ack) => void) => void) => {
+  // 닉네임이 정해지면 방 서버에 접속한다. 끊기면 PartySocket 이 알아서 다시 붙는다.
+  useEffect(() => {
+    if (!nick || !code) return;
+    const c = connectRoom(code, getPlayerId(), nick);
+    conn.current = c;
+    const onMsg = (e: MessageEvent) => {
+      let msg: RoomMessage;
+      try { msg = JSON.parse(String(e.data)); } catch { return; }
+      if (msg.type === 'state') setRoom(msg.room);
+      if (msg.type === 'fatal') { setFatal(msg.error); c.socket.close(); }
+    };
+    c.socket.addEventListener('message', onMsg);
+    const off = onConnection(c.socket, setConnected);
+    return () => { off(); c.socket.removeEventListener('message', onMsg); c.socket.close(); conn.current = null; };
+  }, [code, nick]);
+
+  const act = async (req: NoId<RoomRequest>) => {
     setError('');
-    const r = await request<Ack>(send);
-    if (!r.ok) setError(r.error);
+    const c = conn.current;
+    if (!c) return;
+    const r = await c.request(req);
+    if (!r.ok) setError(r.error ?? '요청에 실패했어요.');
   };
 
   const leave = async () => {
-    await request<Ack>((ack) => getSocket().emit('room:leave', ack), 2000);
+    const c = conn.current;
+    if (c) await c.request({ type: 'leave' }, 2000);
     router.push('/lobby');
   };
 
   const copyLink = async () => {
-    const url = `${window.location.origin}/room/${code}`;
+    const url = `${window.location.origin}/room?code=${code}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -71,6 +74,17 @@ export function RoomClient() {
       window.prompt('아래 주소를 복사해서 보내 주세요.', url);
     }
   };
+
+  if (!code) {
+    return (
+      <main className="app">
+        <section className="panel" role="alert" style={{ marginTop: 40 }}>
+          <b className="title">방 코드가 없어요</b>
+          <Link href="/lobby" className="btn px link-btn">로비로</Link>
+        </section>
+      </main>
+    );
+  }
 
   if (fatal) {
     return (
@@ -85,17 +99,17 @@ export function RoomClient() {
     );
   }
 
-  if (askName) {
-    const nick = cleanName(name);
+  if (nick === '') {
+    const typed = cleanName(name);
     return (
       <main className="app">
         <h1 className="room-head">방 <span className="mono code-badge">{code}</span></h1>
-        <form className="panel" onSubmit={(e) => { e.preventDefault(); if (nick) { saveName(nick); void join(nick); } }}>
+        <form className="panel" onSubmit={(e) => { e.preventDefault(); if (typed) { saveName(typed); setNick(typed); } }}>
           <b className="title">닉네임을 정해 주세요</b>
           <label className="field">닉네임
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} placeholder={`최대 ${NAME_MAX}자`} autoFocus />
           </label>
-          <button type="submit" className="btn px" disabled={!nick || !connected}>입장</button>
+          <button type="submit" className="btn px" disabled={!typed}>입장</button>
         </form>
       </main>
     );
@@ -129,12 +143,12 @@ export function RoomClient() {
         <ul className="seats">
           {room.seats.map((s, i) => (
             <SeatRow key={s.id} seat={s} index={i} me={me} canRemove={isHost && s.kind === 'ai'}
-              onRemove={() => act((ack) => getSocket().emit('room:removeSeat', s.id, ack))} />
+              onRemove={() => act({ type: 'removeSeat', seatId: s.id })} />
           ))}
           {Array.from({ length: empty }, (_, i) => (
             <li key={`empty-${i}`} className="seat empty">
               {isHost && i === 0
-                ? <button type="button" className="add-ai" onClick={() => act((ack) => getSocket().emit('room:addAi', ack))}>+ AI 추가</button>
+                ? <button type="button" className="add-ai" onClick={() => act({ type: 'addAi' })}>+ AI 추가</button>
                 : <span>빈 자리</span>}
             </li>
           ))}
@@ -146,7 +160,7 @@ export function RoomClient() {
         <label className="row" style={{ alignItems: 'center', fontWeight: 700 }}>
           <span>익명 모드 <span className="note">게임 중 가명 · 끝나면 공개</span></span>
           <input type="checkbox" checked={room.anonymous} disabled={!isHost}
-            onChange={(e) => act((ack) => getSocket().emit('room:setAnonymous', e.target.checked, ack))}
+            onChange={(e) => act({ type: 'setAnonymous', value: e.target.checked })}
             style={{ width: 24, height: 24 }} />
         </label>
         {!isHost && <p className="note">설정은 방장만 바꿀 수 있어요.</p>}

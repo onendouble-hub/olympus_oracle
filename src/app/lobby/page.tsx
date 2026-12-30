@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { getPlayerId, getSavedName, getSocket, onConnection, request } from '@/net/client';
-import { CODE_LENGTH, isValidCode, normalizeCode, type Ack, type RoomSummary } from '@/net/protocol';
+import { useEffect, useRef, useState } from 'react';
+import { connectLobby, getPlayerId, getSavedName, onConnection } from '@/net/client';
+import { CODE_LENGTH, isValidCode, normalizeCode, type LobbyMessage, type RoomSummary } from '@/net/protocol';
 
 /** 로비: 방 만들기, 코드로 입장, 열린 방 목록, 혼자 연습 */
 export default function Lobby() {
@@ -17,30 +17,34 @@ export default function Lobby() {
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const lobby = useRef<ReturnType<typeof connectLobby> | null>(null);
 
   useEffect(() => {
     const saved = getSavedName();
     if (!saved) { router.replace('/'); return; }
     setNick(saved);
-    const s = getSocket();
-    const onRooms = (list: RoomSummary[]) => setRooms(list);
-    const watch = () => s.emit('lobby:watch', true);
-    s.on('lobby:rooms', onRooms);
-    s.on('connect', watch);
-    if (s.connected) watch();
-    const off = onConnection(setConnected);
-    return () => { s.emit('lobby:watch', false); s.off('lobby:rooms', onRooms); s.off('connect', watch); off(); };
+    const c = connectLobby();
+    lobby.current = c;
+    const onMsg = (e: MessageEvent) => {
+      let msg: LobbyMessage;
+      try { msg = JSON.parse(String(e.data)); } catch { return; }
+      if (msg.type === 'rooms') setRooms(msg.rooms);
+    };
+    c.socket.addEventListener('message', onMsg);
+    const off = onConnection(c.socket, setConnected);
+    return () => { off(); c.socket.removeEventListener('message', onMsg); c.socket.close(); lobby.current = null; };
   }, [router]);
 
-  const go = async (send: (ack: (r: Ack<{ code: string }>) => void) => void) => {
+  const createRoom = async () => {
+    const c = lobby.current;
+    if (!c) return;
     setBusy(true); setError('');
-    const r = await request<Ack<{ code: string }>>(send);
+    const r = await c.request({ type: 'create', playerId: getPlayerId(), name: nick });
     setBusy(false);
-    if (r.ok) router.push(`/room/${r.code}`);
-    else setError(r.error);
+    if (r.ok && 'code' in r && r.code) router.push(`/room?code=${r.code}`);
+    else setError(r.error ?? '방을 만들지 못했어요.');
   };
-  const createRoom = () => go((ack) => getSocket().emit('room:create', { playerId: getPlayerId(), name: nick }, ack));
-  const joinRoom = (c: string) => go((ack) => getSocket().emit('room:join', { playerId: getPlayerId(), name: nick, code: c }, ack));
+  const joinRoom = (code: string) => router.push(`/room?code=${code}`);
 
   const practice = () => {
     const q = new URLSearchParams({ name: nick || '나', bots: String(bots), anon: anon ? '1' : '0' });
@@ -61,7 +65,7 @@ export default function Lobby() {
       <section className="panel" aria-labelledby="new-title">
         <b id="new-title" className="title">새 게임</b>
         <button type="button" className="btn px" onClick={createRoom} disabled={busy || !connected}>방 만들기</button>
-        <form className="join-row" onSubmit={(e) => { e.preventDefault(); if (isValidCode(code)) void joinRoom(code); else setError(`방 코드 ${CODE_LENGTH}자리를 입력해 주세요.`); }}>
+        <form className="join-row" onSubmit={(e) => { e.preventDefault(); if (isValidCode(code)) joinRoom(code); else setError(`방 코드 ${CODE_LENGTH}자리를 입력해 주세요.`); }}>
           <input className="code-input" value={code} onChange={(e) => setCode(normalizeCode(e.target.value))}
             placeholder="방 코드" aria-label="방 코드" autoCapitalize="characters" spellCheck={false} />
           <button type="submit" className="btn ghost px" disabled={busy || !connected || code.length !== CODE_LENGTH}>코드로 입장</button>
@@ -92,7 +96,7 @@ export default function Lobby() {
                     </span>
                   </div>
                   <button type="button" className="btn px small" disabled={busy || !connected || full || playing}
-                    onClick={() => void joinRoom(r.code)}>
+                    onClick={() => joinRoom(r.code)}>
                     {playing ? '게임 중' : full ? '꽉 참' : '입장'}
                   </button>
                 </li>
