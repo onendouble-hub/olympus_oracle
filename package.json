@@ -4,8 +4,8 @@
   "private": true,
   "description": "올림포스 오라클 - 승리 수를 예언하는 2~6인 도트 카드 게임",
   "scripts": {
-    "dev": "concurrently -k -n web,party -c yellow,cyan \"next dev\" \"npm:dev:party\"",
-    "dev:party": "node -e \"require('fs').mkdirSync('out',{recursive:true})\" && wrangler dev --port 8787",
+    "dev": "concurrently -k -n web,party -c yellow,cyan \"next dev -H 0.0.0.0\" \"npm:dev:party\"",
+    "dev:party": "node -e \"require('fs').mkdirSync('out',{recursive:true})\" && wrangler dev --port 8787 --ip 0.0.0.0",
     "build": "next build",
     "preview": "next build && wrangler dev",
     "deploy": "next build && wrangler deploy",

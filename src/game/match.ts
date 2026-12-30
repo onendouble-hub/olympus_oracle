@@ -1,6 +1,7 @@
 import { aiBid, aiPlay } from './ai';
 import { advance, createGame, currentPlayer, playCard, submitBid } from './engine';
 import { legalCards } from './rules';
+import { effectMs } from './timing';
 import type { GameState, Player, PlayerId } from './types';
 
 /**
@@ -62,7 +63,8 @@ function schedulePlay(m: MatchData, now: number) {
 function afterPlay(m: MatchData, now: number) {
   if (m.game.phase === 'turnEnd') {
     m.deadline = null; m.aiAt = {};
-    m.stepAt = now + TIMING.turnResult;
+    // 판정 연출이 끝난 뒤 결과 판을 3초 보여 준다
+    m.stepAt = now + effectMs(m.game.lastTurn) + TIMING.turnResult;
   } else schedulePlay(m, now);
 }
 

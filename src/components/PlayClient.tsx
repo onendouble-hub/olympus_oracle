@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { advance, aiBid, aiPlay, createGame, currentPlayer, legalCards, playCard, strength, submitBid } from '@/game';
+import { advance, aiBid, aiPlay, createGame, currentPlayer, effectMs, legalCards, playCard, strength, submitBid } from '@/game';
 import type { GameState, Persona, Player } from '@/game';
 import { GameScreen, ROUND_RESULT_SECONDS, TURN_RESULT_SECONDS, TURN_SECONDS } from './GameScreen';
 
@@ -86,7 +86,9 @@ export function PlayClient() {
   }, []);
 
   const left = useCountdown(myBidPending || myTurn, stepKey, TURN_SECONDS);
-  const turnLeft = useCountdown(game?.phase === 'turnEnd', stepKey, TURN_RESULT_SECONDS, next);
+  // 턴 결과: 판정 연출이 끝난 뒤 결과 판을 3초 보여 주고 넘어간다
+  const turnSeconds = TURN_RESULT_SECONDS + Math.ceil(effectMs(game?.phase === 'turnEnd' ? game.lastTurn : null) / 1000);
+  const turnLeft = useCountdown(game?.phase === 'turnEnd', stepKey, turnSeconds, next);
   const roundLeft = useCountdown(game?.phase === 'roundEnd', stepKey, ROUND_RESULT_SECONDS, next);
 
   if (!game) return <main className="app"><p className="note">게임을 준비하고 있어요…</p></main>;

@@ -237,6 +237,8 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
       type Draw = {
         c: HTMLCanvasElement; x: number; y: number; lift: number; alpha: number; q: number; stone: number;
         halo: boolean; slot: number; id: PlayerId; flash: number; dim: number; ghosts: Ghost[]; idx: number;
+        /** 거울처럼 번쩍이는 빛줄기 진행도 (0~1, 0이면 없음) */
+        glint: number;
       };
       const cards: Draw[] = shown.map((p, idx) => {
         const slot = slotOf(p.player), [hx, hy] = slots[slot];
@@ -245,7 +247,7 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
         const fromY = slot === 4 ? BH + 10 : -CARD_H - 10;
         return {
           c: cardCanvas(p.card), x: hx, y: reduce.matches ? hy : fromY + (hy - fromY) * k, lift: 0, alpha: 1, q: 0, stone: 0,
-          halo: false, slot, id: p.player, flash: 0, dim: 0, ghosts: [], idx,
+          halo: false, slot, id: p.player, flash: 0, dim: 0, ghosts: [], idx, glint: 0,
         };
       });
       sx = sy = 0;
@@ -317,13 +319,20 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
           // 초록 빛 → 메두사의 눈 → 시선이 닿은 카드부터 차례로 돌이 된다
           tint = T > 0 && T < 1.9;
           const src = kinds.lastIndexOf('medusa');
-          // 헤르메스는 시선을 피해 달아나므로 돌이 되지 않는다
-          const targets = cards.map((_, i) => i).filter((i) => i !== judgement.winnerIndex && kinds[i] !== 'medusa' && kinds[i] !== 'hermes')
-            .sort((a, b) => Number(kinds[b] === 'zeus' || kinds[b] === 'heracles') - Number(kinds[a] === 'zeus' || kinds[a] === 'heracles') || a - b);
+          // 헤르메스는 시선을 피해 달아나므로 돌이 되지 않는다.
+          // 거울의 저주: 다른 메두사는 마지막 메두사의 거울 같은 시선에 비친 자기 눈을 보고 먼저 돌이 된다.
+          const rank = (k: string) => (k === 'medusa' ? 0 : k === 'zeus' || k === 'heracles' ? 1 : 2);
+          const targets = cards.map((_, i) => i).filter((i) => i !== judgement.winnerIndex && i !== src && kinds[i] !== 'hermes')
+            .sort((a, b) => rank(kinds[a]) - rank(kinds[b]) || a - b);
+          const mirror = targets.some((i) => kinds[i] === 'medusa');
           const [mx, my] = src >= 0 ? center(cards[src]) : [BW / 2, 10];
+          if (mirror && src >= 0) {
+            cards[src].glint = T > 0.4 && T < 0.85 ? (T - 0.4) / 0.45 : 0;
+            if (T > 0.4) once('mirror', () => fx!.rings.push({ x: mx, y: my, t: T, r: 40, col: '#E8F4FF' }, { x: mx, y: my, t: T + 0.15, r: 28, col: '#8CF0A8' }));
+          }
           targets.forEach((i, n) => {
             const c = cards[i], start = 0.75 + n * 0.18, [cx2, cy2] = center(c);
-            if (T > start - 0.25 && T < start + 0.2 && Math.floor(T * 20) % 2 === 0) beams.push([mx, my - 6, cx2, cy2]);
+            if (T > start - 0.25 && T < start + 0.2 && Math.floor(T * 20) % 2 === 0) beams.push([mx, my - 6, cx2, cy2, kinds[i] === 'medusa' ? 1 : 0]);
             c.stone = step((T - start) / 0.45, 9);
             if (c.stone >= 1) once(`s${i}`, () => {
               burst(cx2, c.y + CARD_H, ['#9A9A9A', '#CFCFCF', '#6E6E6E'], 12);
@@ -333,7 +342,7 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
             const big = kinds[i] === 'zeus' || kinds[i] === 'heracles';
             if (big && T > start + 0.45 && T < start + 0.6) shake(4);
           });
-          if (src >= 0) cards[src].flash = T > 0.55 && T < 0.75 && Math.floor(T * 16) % 2 === 0 ? 0.6 : 0;
+          if (src >= 0 && !mirror) cards[src].flash = T > 0.55 && T < 0.75 && Math.floor(T * 16) % 2 === 0 ? 0.6 : 0;
           W.lift = step((T - 1.9) / 0.3, 3) * 8;
         } else if (mode === 'hermes') {
           // 모두 헤르메스: 다들 바람처럼 달아나고, 먼저 낸 헤르메스만 날개가 꺾여 떨어진다
@@ -440,6 +449,18 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
             line(x * 2 + a, (y - lift) * 2 + b, x * 2 + c, (y - lift) * 2 + e, 1, '#3A3A3A');
           }
         }
+        if (d.glint > 0) {
+          // 카드 위를 비스듬히 훑고 지나가는 거울 빛
+          ctx.save();
+          ctx.beginPath(); ctx.rect(x * 2, (y - lift) * 2, img.width, img.height); ctx.clip();
+          const band = Math.round(step(d.glint, 8) * (img.width + img.height)) - img.height;
+          for (let r = 0; r < img.height; r += 2) {
+            ctx.globalAlpha = 0.75; ctx.fillStyle = '#FFFFFF'; ctx.fillRect(x * 2 + band + r * 0.6, (y - lift) * 2 + r, 10, 2);
+            ctx.globalAlpha = 0.4; ctx.fillStyle = '#BFE6FF'; ctx.fillRect(x * 2 + band + r * 0.6 + 12, (y - lift) * 2 + r, 4, 2);
+          }
+          ctx.restore();
+          ctx.globalAlpha = 1;
+        }
         if (d.flash > 0) { ctx.globalAlpha = d.flash; ctx.fillStyle = '#FFFFFF'; ctx.fillRect(x * 2, (y - lift) * 2, img.width, img.height); }
         if (d.dim > 0) { ctx.globalAlpha = d.dim; ctx.fillStyle = '#0F1030'; ctx.fillRect(x * 2, (y - lift) * 2, img.width, img.height); }
         bgT();
@@ -454,7 +475,10 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
           grid(ctx, EYE, Math.floor(BW / 2) - 6 * s, 10, s, { a: '#8CF0A8', w: blink ? '#FF4D3D' : '#FFF6DA', d: '#FF4D3D' });
         }
       }
-      beams.forEach(([a, b, c, d]) => { line(a, b, c, d, 3, 'rgba(140,240,168,0.55)'); line(a, b, c, d, 1, '#DFFFE6'); });
+      beams.forEach(([a, b, c, d, m]) => {
+        if (m) { line(a, b, c, d, 3, 'rgba(232,244,255,0.6)'); line(a, b, c, d, 1, '#FFFFFF'); } // 거울 시선 (은빛)
+        else { line(a, b, c, d, 3, 'rgba(140,240,168,0.55)'); line(a, b, c, d, 1, '#DFFFE6'); }
+      });
       if (fx?.bolt) for (const pts of fx.bolt) for (let i = 1; i < pts.length; i++) {
         const [a, b] = pts[i - 1], [c, d] = pts[i], main = pts.length > 3;
         line(a, b, c, d, main ? 3 : 1, '#FFE76A'); if (main) line(a, b, c, d, 1, '#FFFFFF');

@@ -1,8 +1,8 @@
 'use client';
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { currentPlayer, displayName, legalCards, ranking } from '@/game';
-import type { Card, GameState, PlayerId } from '@/game';
+import { currentPlayer, displayName, effectMs, legalCards, ranking } from '@/game';
+import type { Bonus, BonusName, Card, GameState, PlayerId } from '@/game';
 import { cardName } from './cardName';
 import { GameTable, type Seat } from './GameTable';
 import { PixelCard } from './PixelCard';
@@ -11,9 +11,35 @@ export const TURN_SECONDS = 10; // 승리 선언 · 카드 내기 제한 시간
 const HURRY_SECONDS = 5; // 이 시간 아래로 남았는데 아직 안 골랐으면 재촉한다
 export const TURN_RESULT_SECONDS = 3; // 턴 결과를 보여 주는 시간
 export const ROUND_RESULT_SECONDS = 3; // 라운드 점수표를 보여 주는 시간
-const BONUS_COLOR = (p: number) => (p > 0 ? 'var(--gold)' : 'var(--red)');
 const MODE_TITLE = { zeus: 'ZEUS STRIKE!', heracles: 'HERO SMASH!', medusa: 'MEDUSA!', hermes: 'FALL!', normal: 'WIN!' } as const;
 const MODE_COLOR = { zeus: '#FFD447', heracles: '#FFA05A', medusa: '#8CF0A8', hermes: '#FF4D3D', normal: '#FFF6DA' } as const;
+
+/** 보너스마다: 표시할 카드 표식, 색, 한 단위 점수, 설명 */
+const BONUS_INFO: Record<BonusName, { tag: string; color: string; unit: number; desc: (n: number) => string }> = {
+  '왕의 공물': { tag: '13', color: '#FFD447', unit: 10, desc: (n) => `13 카드 ${n}장을 공물로 거둬들였어요` },
+  '페르세우스의 일격': { tag: '1', color: '#BFE6FF', unit: 20, desc: () => '숫자 1로 메두사의 목을 베었어요' },
+  '영웅의 결투': { tag: 'HERO', color: '#FFA05A', unit: 20, desc: (n) => `다른 헤라클레스 ${n}명을 결투에서 꺾었어요` },
+  '아버지의 심판': { tag: 'ZEUS', color: '#FFD447', unit: 30, desc: (n) => `번개로 헤라클레스 ${n}장을 심판했어요` },
+  '석화의 시선': { tag: 'MEDUSA', color: '#8CF0A8', unit: 20, desc: (n) => `헤라클레스 ${n}장을 돌로 만들었어요` },
+  '신들의 석상': { tag: 'MEDUSA', color: '#8CF0A8', unit: 40, desc: () => '제우스를 돌로 만들었어요' },
+  '거울의 저주': { tag: 'MIRROR', color: '#E8F4FF', unit: 20, desc: (n) => `다른 메두사 ${n}장이 거울에 비친 눈에 굳었어요` },
+  '날개 꺾인 전령': { tag: 'HERMES', color: '#FF4D3D', unit: -30, desc: () => '모두 헤르메스… 먼저 낸 전령의 날개가 꺾였어요' },
+};
+
+function BonusRow({ bonus, who, index }: { bonus: Bonus; who: string; index: number }) {
+  const info = BONUS_INFO[bonus.name];
+  const n = Math.max(1, Math.round(bonus.points / info.unit));
+  return (
+    <div className={`bonus-row${bonus.points < 0 ? ' minus' : ''}`} style={{ animationDelay: `${0.25 + index * 0.3}s`, ['--bc' as string]: info.color }}>
+      <span className="bonus-tag mono">{info.tag}</span>
+      <span className="bonus-text">
+        <b>{bonus.name}</b>
+        <small>{who} · {info.desc(n)}</small>
+      </span>
+      <strong className="bonus-pts mono">{bonus.points > 0 ? '+' : ''}{bonus.points}</strong>
+    </div>
+  );
+}
 
 function TimeBar({ left, total, hurry, label }: { left: number; total: number; hurry: boolean; label: string }) {
   return (
@@ -82,6 +108,17 @@ export function GameScreen(props: GameScreenProps) {
     const id = setTimeout(() => setIntroRound(null), 1800);
     return () => clearTimeout(id);
   }, [game.round]);
+
+  // 턴 결과 판은 판정 연출이 끝난 뒤에 띄운다 (연출 중에는 테이블을 가리지 않는다)
+  const result = game.phase === 'turnEnd' ? game.lastTurn : null;
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    setRevealed(false);
+    if (!result) return;
+    const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const id = setTimeout(() => setRevealed(true), reduce ? 0 : effectMs(result));
+    return () => clearTimeout(id);
+  }, [result]);
 
   // 시간이 다 되면 한 번만 알린다
   const expired = useRef('');
@@ -167,14 +204,16 @@ export function GameScreen(props: GameScreenProps) {
 
       {inTurns && (
         <section className={`lower${hurry ? ' hurry' : ''}`} aria-label="내 손패">
-          {res && (
+          {res && revealed && (
             <div className="panel over px" role="status">
               <b className="title mono" style={{ color: MODE_COLOR[res.judgement.mode] }}>{MODE_TITLE[res.judgement.mode]}</b>
               <div className="row"><span>승자 · {name(res.winner)} ({cardName(res.plays[res.judgement.winnerIndex].card)})</span><strong>+1승</strong></div>
-              {res.bonuses.map((b, i) => (
-                <div key={i} className="row"><span>{name(b.player)} · {b.name}</span><strong style={{ color: BONUS_COLOR(b.points) }}>{b.points > 0 ? '+' : ''}{b.points}</strong></div>
-              ))}
-              <AutoNext left={turnLeft ?? 0} total={TURN_RESULT_SECONDS} label={game.turn >= game.round ? '라운드 정산까지' : '다음 턴까지'} />
+              {res.bonuses.length > 0 && (
+                <div className="bonus-list" aria-label="특수 규칙 보너스">
+                  {res.bonuses.map((b, i) => <BonusRow key={i} bonus={b} who={name(b.player)} index={i} />)}
+                </div>
+              )}
+              <AutoNext left={Math.min(TURN_RESULT_SECONDS, turnLeft ?? 0)} total={TURN_RESULT_SECONDS} label={game.turn >= game.round ? '라운드 정산까지' : '다음 턴까지'} />
             </div>
           )}
           <div className="hint"><strong>내 손패 {hand.length}장</strong>

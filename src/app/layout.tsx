@@ -6,7 +6,9 @@ export const metadata: Metadata = {
   description: '승리 수를 예언하는 2~6인 도트 카드 게임',
 };
 
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#191A3A' };
+// colorScheme: 'only light' → 브라우저의 '자동 다크 모드'(크롬 · 삼성 인터넷)가 색을 바꾸지 못하게 막는다.
+// 이 게임은 처음부터 어두운 화면이라 브라우저가 따로 어둡게 바꿀 필요가 없다. ('dark' 로는 삼성 인터넷이 막히지 않았다)
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#191A3A', colorScheme: 'only light' };
 
 /**
  * 글꼴은 브라우저가 Google Fonts에서 불러온다 (빌드 때 네트워크가 필요 없다).
