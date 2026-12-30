@@ -6,6 +6,7 @@ import { EMBLEM_H, EMBLEM_SLOT, EMBLEM_W, emblemCanvas, suitCanvas } from '@/pix
 import type { Play, PlayerId, TurnResult } from '@/game/types';
 import { ART_H, ART_W, CARD_H, CARD_W, cardCanvas, grid } from '@/pixel/draw';
 import { suitLabel } from './cardName';
+import { sfx } from '@/audio/sfx';
 
 export interface Seat {
   id: PlayerId;
@@ -242,7 +243,7 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
       };
       const cards: Draw[] = shown.map((p, idx) => {
         const slot = slotOf(p.player), [hx, hy] = slots[slot];
-        if (!seen.has(p.card.id)) seen.set(p.card.id, t);
+        if (!seen.has(p.card.id)) { seen.set(p.card.id, t); if (!res) sfx.cardPlace(); }
         const k = step((t - seen.get(p.card.id)!) / 0.25, 5);
         const fromY = slot === 4 ? BH + 10 : -CARD_H - 10;
         return {
@@ -265,6 +266,8 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
         const kinds = fx.result.plays.map((p) => p.card.kind);
         const [wx, wy] = center(W);
         const once = (key: string, run: () => void) => { if (!fx!.fired.has(key)) { fx!.fired.add(key); run(); } };
+        // 효과음: 움직임 줄이기를 켠 경우(연출을 건너뛰고 마지막 장면만 보여 줄 때)는 한꺼번에 울리지 않게 끈다
+        const sound = (key: string, play: () => void) => once(`snd:${key}`, () => { if (!reduce.matches) play(); });
 
         if (mode === 'zeus') {
           // 하늘이 어두워지고 → 번개 두 번 → 카드 둘레에 전기가 튄다
@@ -274,6 +277,7 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
             if (!reduce.matches) flashRef.current?.animate([{ opacity: 0 }, { opacity: 0.9 * power }, { opacity: 0 }], { duration: 260, easing: 'steps(3)' });
             burst(wx, W.y + 8, ['#FFE76A', '#FFFFFF', '#8FD8FF'], Math.round(26 * power));
             fx!.rings.push({ x: wx, y: wy, t: T, r: 34 * power, col: '#FFE76A' });
+            if (!reduce.matches) sfx.thunder(power);
           });
           if (T > 0.15) strike('s1', 1);
           if (T > 0.42) strike('s2', 0.65);
@@ -285,7 +289,7 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
           // 아버지의 심판: 헤라클레스가 제우스에게 끌려가며 사라진다
           cards.forEach((c, i) => {
             if (kinds[i] !== 'heracles') return;
-            if (T > 0.6 && T < 0.9) { const [cx2, cy2] = center(c); fx!.bolt!.push([[cx2, cy2], [wx, wy]]); }
+            if (T > 0.6 && T < 0.9) { const [cx2, cy2] = center(c); fx!.bolt!.push([[cx2, cy2], [wx, wy]]); sound('zap', sfx.zap); }
             const k = step((T - 0.75) / 0.6, 6);
             c.x += (W.x - c.x) * k * 0.8; c.y += (W.y - c.y) * k * 0.8; c.alpha = 1 - k;
             if (T > 0.6 && T < 0.75) c.flash = 0.8;
@@ -294,6 +298,8 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
           // 들어 올렸다가 내리찍기 → 잠깐 멈춤 → 충격파 · 바닥 균열 · 주변 카드 밀림
           const HIT = 0.36;
           W.lift = T < 0 ? 0 : T < 0.3 ? step(T / 0.3, 4) * 18 : T < HIT ? 18 - step((T - 0.3) / (HIT - 0.3), 2) * 18 : 0;
+          if (T > 0) sound('windup', sfx.windup);
+          if (T > HIT) sound('smash', sfx.smash);
           if (T > HIT) once('hit', () => {
             fx!.rings.push({ x: wx, y: wy + 10, t: T + 0.08, r: 70, col: '#FFD447' }, { x: wx, y: wy + 10, t: T + 0.2, r: 46, col: '#FFA05A' });
             fx!.cracks = floorCracks(wx, W.y + CARD_H - 2);
@@ -328,12 +334,14 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
           const [mx, my] = src >= 0 ? center(cards[src]) : [BW / 2, 10];
           if (mirror && src >= 0) {
             cards[src].glint = T > 0.4 && T < 0.85 ? (T - 0.4) / 0.45 : 0;
+            if (T > 0.4) sound('mirror', sfx.mirror);
             if (T > 0.4) once('mirror', () => fx!.rings.push({ x: mx, y: my, t: T, r: 40, col: '#E8F4FF' }, { x: mx, y: my, t: T + 0.15, r: 28, col: '#8CF0A8' }));
           }
           targets.forEach((i, n) => {
             const c = cards[i], start = 0.75 + n * 0.18, [cx2, cy2] = center(c);
             if (T > start - 0.25 && T < start + 0.2 && Math.floor(T * 20) % 2 === 0) beams.push([mx, my - 6, cx2, cy2, kinds[i] === 'medusa' ? 1 : 0]);
             c.stone = step((T - start) / 0.45, 9);
+            if (c.stone >= 1) sound(`stone${i}`, sfx.petrify);
             if (c.stone >= 1) once(`s${i}`, () => {
               burst(cx2, c.y + CARD_H, ['#9A9A9A', '#CFCFCF', '#6E6E6E'], 12);
               fx!.stoneCracks.set(i, stoneCracks());
@@ -349,6 +357,8 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
           cards.forEach((c, i) => { if (i !== judgement.winnerIndex) flee(c, T - 0.15, i); });
           const k = step((T - 0.15) / 0.2, 2);
           W.x += k * 6 * (W.x < BW / 2 ? -1 : 1);
+          if (T > 0.15) sound('flee', sfx.whoosh);
+          if (T > 0.4) sound('fall', sfx.fall);
           if (T > 0.4) once('break', () => burst(wx, W.y + 4, ['#FFFFFF', '#BFE6FF'], 22));
           W.y += step((T - 0.4) / 0.6, 6) * 30; W.q = T > 0.6 ? 1 : 0;
           if (T > 0.4 && T < 0.55) shake(3);
@@ -356,6 +366,7 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
           // 특수 카드 없이 이긴 1등 카드: 떠오르며 빛난다
           W.lift = step(T / 0.3, 3) * 8;
           if (T > 0.25) glow = { x: wx, y: wy, T: T - 0.25 };
+          if (T > 0.3) sound('shine', sfx.shine);
           if (T > 0.3) once('shine', () => burst(wx, W.y - 4, ['#FFF6DA', '#FFD447'], 16));
           cards.forEach((c, i) => { if (i !== judgement.winnerIndex) c.dim = step((T - 0.25) / 0.3, 3) * 0.45; });
         }
@@ -364,6 +375,8 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
         // 다른 판에서 진 헤르메스는 바람처럼 도망친다 (메두사 판에서는 시선을 피해 먼저 달아난다)
         const fleeAt = mode === 'medusa' ? 0.35 : winT + 0.3;
         if (mode !== 'hermes') cards.forEach((c, i) => { if (kinds[i] === 'hermes' && i !== judgement.winnerIndex) flee(c, T - fleeAt, i); });
+        if (mode !== 'hermes' && kinds.includes('hermes') && T > fleeAt + 0.12) sound('flee', sfx.whoosh);
+        if (mode === 'medusa' && T > 0.1) sound('hiss', sfx.hiss);
         if (fx.winds.length === 0 && kinds.includes('hermes')) fx.winds = Array.from({ length: 9 }, () => ({ y: 8 + Math.random() * (BH - 16), len: 10 + Math.random() * 26, speed: 160 + Math.random() * 160, phase: Math.random() * BW }));
         fx.windT = mode === 'hermes' ? T - 0.1 : T - fleeAt + 0.05;
       }
@@ -378,6 +391,7 @@ export function GameTable({ seats, plays, result, myTurn, timeLeft, hurry = fals
       const lead = leadSuit(shown);
       if (lead !== leadShown) {
         leadShown = lead; leadAt = t;
+        if (lead && !reduce.matches) sfx.lead();
         if (lead && !reduce.matches) burst(BW / 2, 2 + (EMBLEM_SLOT.y + EMBLEM_SLOT.h / 2) * EMS / 2, ['#FFD447', '#FFF6DA'], 14);
       }
       {

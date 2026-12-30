@@ -1,9 +1,11 @@
 'use client';
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { currentPlayer, displayName, effectMs, legalCards, ranking } from '@/game';
+import { currentPlayer, displayName, effectMs, legalCards } from '@/game';
 import type { Bonus, BonusName, Card, GameState, PlayerId } from '@/game';
 import { cardName } from './cardName';
+import { FinalResult } from './FinalResult';
+import { isMuted, onMuteChange, setMuted, sfx } from '@/audio/sfx';
 import { GameTable, type Seat } from './GameTable';
 import { PixelCard } from './PixelCard';
 
@@ -25,6 +27,18 @@ const BONUS_INFO: Record<BonusName, { tag: string; color: string; unit: number; 
   '거울의 저주': { tag: 'MIRROR', color: '#E8F4FF', unit: 20, desc: (n) => `다른 메두사 ${n}장이 거울에 비친 눈에 굳었어요` },
   '날개 꺾인 전령': { tag: 'HERMES', color: '#FF4D3D', unit: -30, desc: () => '모두 헤르메스… 먼저 낸 전령의 날개가 꺾였어요' },
 };
+
+/** 소리 켜기 · 끄기 (브라우저에 기억) */
+export function MuteButton() {
+  const [m, setM] = useState(false);
+  useEffect(() => { setM(isMuted()); return onMuteChange(setM); }, []);
+  return (
+    <button type="button" className={`mute-btn mono${m ? ' off' : ''}`} aria-pressed={!m} aria-label={m ? '효과음 켜기' : '효과음 끄기'}
+      onClick={() => { setMuted(!m); if (m) sfx.click(); }}>
+      {m ? '♪ OFF' : '♪ ON'}
+    </button>
+  );
+}
 
 function BonusRow({ bonus, who, index }: { bonus: Bonus; who: string; index: number }) {
   const info = BONUS_INFO[bonus.name];
@@ -103,11 +117,20 @@ export function GameScreen(props: GameScreenProps) {
 
   // 새 라운드가 시작되면 라운드 안내를 잠깐 띄운다
   useEffect(() => {
-    if (!game.round) return;
+    if (!game.round || game.phase === 'gameOver') return;
     setIntroRound(game.round);
+    sfx.roundStart();
     const id = setTimeout(() => setIntroRound(null), 1800);
     return () => clearTimeout(id);
   }, [game.round]);
+
+  // 내 차례가 오면 알림음, 5초 아래로 남았는데 아직 안 골랐으면 1초마다 재촉음
+  useEffect(() => { if (myTurn) sfx.myTurn(); }, [myTurn, stepKey]);
+  useEffect(() => {
+    if (left === null || left <= 0 || left >= HURRY_SECONDS) return;
+    if ((myBidPending && bid === null) || (myTurn && !pick)) sfx.hurryTick();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [left]);
 
   // 턴 결과 판은 판정 연출이 끝난 뒤에 띄운다 (연출 중에는 테이블을 가리지 않는다)
   const result = game.phase === 'turnEnd' ? game.lastTurn : null;
@@ -116,8 +139,12 @@ export function GameScreen(props: GameScreenProps) {
     setRevealed(false);
     if (!result) return;
     const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const id = setTimeout(() => setRevealed(true), reduce ? 0 : effectMs(result));
-    return () => clearTimeout(id);
+    const ids: ReturnType<typeof setTimeout>[] = [];
+    const delay = reduce ? 0 : effectMs(result);
+    ids.push(setTimeout(() => setRevealed(true), delay));
+    // 보너스 줄이 하나씩 들어올 때마다 효과음
+    result.bonuses.forEach((b, i) => ids.push(setTimeout(() => (b.points < 0 ? sfx.minus() : sfx.bonus(i)), delay + 250 + i * 300)));
+    return () => ids.forEach(clearTimeout);
   }, [result]);
 
   // 시간이 다 되면 한 번만 알린다
@@ -138,9 +165,19 @@ export function GameScreen(props: GameScreenProps) {
   const name = (id: string) => (id === me ? '나' : displayName(game, id, me));
   const seats: Seat[] = game.players.map((p) => ({ id: p.id, name: name(p.id), isMe: p.id === me }));
   const res = game.phase === 'turnEnd' ? game.lastTurn : null;
-  const showAI = !game.anonymous || game.phase === 'gameOver';
+  const showAI = !game.anonymous;
   const inTurns = game.phase === 'playing' || game.phase === 'turnEnd';
   const bidLabel = (id: string) => game.bids[id] ?? (bidDone.includes(id) ? '✓' : '?');
+
+  // 10라운드가 끝나면 게임 화면 대신 최종 결과 화면을 보여 준다
+  if (game.phase === 'gameOver') {
+    return (
+      <main className="app">
+        <FinalResult game={game} me={me} colorOf={colorOf} actions={endActions} />
+        {footer}
+      </main>
+    );
+  }
 
   return (
     <main className="app">
@@ -153,13 +190,14 @@ export function GameScreen(props: GameScreenProps) {
           </div>
         </div>
         <div className="hud-turn">
-          <span className="hud-label">{game.phase === 'bidding' ? '승리 선언' : game.phase === 'roundEnd' || game.phase === 'gameOver' ? '정산' : '턴'}</span>
+          <span className="hud-label">{game.phase === 'bidding' ? '승리 선언' : game.phase === 'roundEnd' ? '정산' : '턴'}</span>
           <b className="mono">{inTurns ? <>{game.turn}<small>/{game.round}</small></> : '–'}</b>
         </div>
         <div className="hud-score">
           <span className="hud-label">내 점수</span>
           <b className="mono">{game.scores[me]}</b>
         </div>
+        <MuteButton />
       </header>
 
       <div className="players" style={{ ['--n' as string]: game.players.length }}>
@@ -193,10 +231,10 @@ export function GameScreen(props: GameScreenProps) {
           <div className="hand">{hand.map((c) => <PixelCard key={c.id} card={c} />)}</div>
           <div className="bids" role="radiogroup" aria-label="승리 선언 수">
             {Array.from({ length: game.round + 1 }, (_, n) => (
-              <button key={n} type="button" role="radio" aria-checked={bid === n} className="chip px" disabled={!myBidPending} onClick={() => setBid(n)}>{n}</button>
+              <button key={n} type="button" role="radio" aria-checked={bid === n} className="chip px" disabled={!myBidPending} onClick={() => { setBid(n); sfx.select(); }}>{n}</button>
             ))}
           </div>
-          <button type="button" className="btn px" disabled={!myBidPending || bid === null} onClick={() => bid !== null && onBid(bid)}>
+          <button type="button" className="btn px" disabled={!myBidPending || bid === null} onClick={() => { if (bid !== null) { sfx.bid(); onBid(bid); } }}>
             {myBidPending ? (bid === null ? '숫자를 고르세요' : `${bid}번 승리로 선언하기`) : '다른 플레이어를 기다리는 중'}
           </button>
         </section>
@@ -226,7 +264,7 @@ export function GameScreen(props: GameScreenProps) {
               return (
                 <button key={c.id} type="button" className="hand-card" aria-disabled={!ok} aria-pressed={pick === c.id}
                   aria-label={cardName(c) + (ok ? '' : ', 지금 낼 수 없음')}
-                  onClick={() => ok && setPick(pick === c.id ? null : c.id)}>
+                  onClick={() => { if (ok) { setPick(pick === c.id ? null : c.id); sfx.select(); } }}>
                   <PixelCard card={c} />
                 </button>
               );
@@ -238,19 +276,18 @@ export function GameScreen(props: GameScreenProps) {
         </section>
       )}
 
-      {(game.phase === 'roundEnd' || game.phase === 'gameOver') && (
-        <section className="panel px" aria-label={game.phase === 'gameOver' ? '최종 결과' : `${game.round}라운드 결과`}>
-          <b className="title mono" style={{ color: 'var(--gold)' }}>{game.phase === 'gameOver' ? 'GAME OVER' : `ROUND ${game.round} 결과`}</b>
-          <p className="note" style={{ margin: 0 }}>{game.phase === 'gameOver' ? `${game.maxRounds}라운드가 모두 끝났어요` : `${game.round}라운드 끝 · 총 ${game.maxRounds}라운드 중 ${game.maxRounds - game.round}라운드 남음`}</p>
+      {game.phase === 'roundEnd' && (
+        <section className="panel px" aria-label={`${game.round}라운드 결과`}>
+          <b className="title mono" style={{ color: 'var(--gold)' }}>ROUND {game.round} 결과</b>
+          <p className="note" style={{ margin: 0 }}>{game.round}라운드 끝 · 총 {game.maxRounds}라운드 중 {game.maxRounds - game.round}라운드 남음</p>
           <table className="score-table">
             <thead><tr><th scope="col">플레이어</th><th scope="col">선언/승리</th><th scope="col">기본</th><th scope="col">보너스</th><th scope="col">총점</th></tr></thead>
             <tbody>
-              {(game.phase === 'gameOver' ? ranking(game).map((r) => r.player) : game.players).map((p) => {
+              {game.players.map((p) => {
                 const r = game.history[game.history.length - 1].find((x) => x.player === p.id)!;
-                const label = p.id === me ? `${p.name} (나)` : game.phase === 'gameOver' && game.anonymous ? `${p.alias} = ${p.name}` : name(p.id);
                 return (
                   <tr key={p.id} className={p.id === me ? 'me' : ''}>
-                    <th scope="row">{label}{p.isAI && showAI ? ' · AI' : ''}</th>
+                    <th scope="row">{p.id === me ? `${p.name} (나)` : name(p.id)}{p.isAI && showAI ? ' · AI' : ''}</th>
                     <td>{r.bid}/{r.won}</td>
                     <td style={{ color: r.base < 0 ? 'var(--red)' : undefined }}>{r.base}</td>
                     <td style={{ color: r.bonus < 0 ? 'var(--red)' : undefined }}>{r.bonus}</td>
@@ -260,14 +297,7 @@ export function GameScreen(props: GameScreenProps) {
               })}
             </tbody>
           </table>
-          {game.phase === 'gameOver' ? (
-            <>
-              <div className="row" style={{ fontSize: 16 }}><span>우승</span><strong style={{ color: 'var(--gold)' }}>{ranking(game).filter((r) => r.rank === 1).map((r) => r.player.name).join(', ')}</strong></div>
-              {endActions}
-            </>
-          ) : (
-            <AutoNext left={roundLeft ?? 0} total={ROUND_RESULT_SECONDS} label={`${game.round + 1}라운드 시작까지`} />
-          )}
+          <AutoNext left={roundLeft ?? 0} total={ROUND_RESULT_SECONDS} label={`${game.round + 1}라운드 시작까지`} />
         </section>
       )}
       {footer}
