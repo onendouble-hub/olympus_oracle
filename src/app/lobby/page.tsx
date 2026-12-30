@@ -117,7 +117,7 @@ export default function Lobby() {
           <span>익명 모드 <span className="note">게임 중 가명 · 끝나면 공개</span></span>
           <input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} style={{ width: 24, height: 24 }} />
         </label>
-        <button type="button" className="btn ghost px" onClick={practice}>AI와 게임 시작</button>
+        <button type="button" className="btn px" onClick={practice}>AI와 게임 시작</button>
       </section>
     </main>
   );
