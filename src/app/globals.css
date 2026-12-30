@@ -19,6 +19,11 @@
 html, body { margin: 0; height: 100%; background: var(--deep); color: var(--ivory); }
 body { font-family: var(--font-ko), 'Noto Sans KR', sans-serif; font-size: 16px; line-height: 1.5; }
 button { font: inherit; }
+/* 모바일 브라우저(iOS Safari, 삼성 인터넷 등)의 기본 버튼 · 입력창 모양을 지워서 PC와 같게 보이게 한다 */
+button, input, select { -webkit-appearance: none; appearance: none; border-radius: 0; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button { color: inherit; -webkit-text-fill-color: currentColor; }
+button:disabled { opacity: 1; -webkit-text-fill-color: currentColor; }
+input[type='checkbox'] { -webkit-appearance: auto; appearance: auto; accent-color: var(--gold); }
 .mono { font-family: var(--font-pixel), monospace; }
 
 /* 모서리를 계단처럼 깎은 도트 상자 */
@@ -31,6 +36,8 @@ button { font: inherit; }
 
 .btn { min-height: 52px; border: 0; padding: 0 18px; font-size: 17px; font-weight: 900; cursor: pointer; background: var(--gold); color: #1b1c3a; box-shadow: inset 0 -5px 0 var(--gold-dark); }
 .btn:disabled { background: #34376e; color: var(--muted); box-shadow: none; cursor: default; }
+/* 누르는 동안 살짝 눌린 느낌 (터치에서도 보인다) */
+.btn:not(:disabled):active, .chip:not(:disabled):active { transform: translateY(2px); box-shadow: inset 0 -2px 0 var(--gold-dark); }
 .btn.ghost { background: var(--panel); color: var(--gold); box-shadow: inset 0 0 0 3px var(--gold-dark), inset 0 -5px 0 #1f2046; }
 .btn.ghost:disabled { color: var(--muted); box-shadow: inset 0 0 0 3px #34376e; }
 .btn:focus-visible, .chip:focus-visible, .hand-card:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
@@ -116,6 +123,8 @@ button { font: inherit; }
 .lobby-title { font-family: var(--font-pixel), monospace; font-size: 26px; color: var(--gold); text-shadow: 3px 3px 0 #8a5a00; text-align: center; margin: 24px 0 0; line-height: 1.4; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 700; }
 .field input, .field select { min-height: 48px; border: 0; padding: 0 14px; font: inherit; font-size: 16px; background: #12132e; color: var(--ivory); box-shadow: inset 0 0 0 3px var(--line); }
+/* appearance 를 지워 사라진 선택 상자 화살표를 직접 그린다 */
+.field select { padding-right: 36px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 50%, calc(100% - 14px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
 .note { font-size: 12px; color: #8c90c8; text-align: center; }
 
 @media (prefers-reduced-motion: reduce) {
