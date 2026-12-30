@@ -13,10 +13,12 @@ interface Props {
   view: MatchView;
   send: (req: NoId<RoomRequest>) => Promise<{ ok: boolean; error?: string }>;
   onDismiss: () => void;
+  /** 게임 중 나가기 (내 자리는 AI 가 이어받는다) */
+  onExit: () => void;
 }
 
 /** 멀티플레이 게임 화면: 서버가 보낸 상태를 그리고, 선언 · 카드만 서버로 보낸다. 시간은 서버 시계 기준. */
-export function MatchClient({ view, send, onDismiss }: Props) {
+export function MatchClient({ view, send, onDismiss, onExit }: Props) {
   const [offset, setOffset] = useState(0);
   const [, setTick] = useState(0);
   const [sent, setSent] = useState('');
@@ -65,6 +67,10 @@ export function MatchClient({ view, send, onDismiss }: Props) {
       onBid={onBid} onPlay={onPlay} onExpire={onExpire} colorOf={colorOf}
       bidDone={bidDone} standIn={view.standIn}
       endActions={<button type="button" className="btn px" onClick={onDismiss}>대기실로</button>}
+      onExit={onExit}
+      exitNote={g.players.filter((p) => !p.isAI && p.id !== me).length > 0 || view.standIn.length > 0
+        ? '내 자리는 AI가 이어서 끝까지 진행해요. 이 게임에는 다시 들어올 수 없어요.'
+        : '남은 사람이 없어서 나가면 방이 닫혀요.'}
       footer={error ? <p className="err" role="alert">{error}</p> : null}
     />
   );

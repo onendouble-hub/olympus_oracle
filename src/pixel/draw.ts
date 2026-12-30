@@ -1,5 +1,5 @@
 import type { Card } from '@/game/types';
-import { DIGITS_5x7, LETTERS_3x5, PALETTE, SPECIAL_FRAME, SPECIAL_LABEL, SPRITES, SUIT_BIG } from './sprites';
+import { DIGITS_5x7, LETTERS_3x5, PALETTE, SPECIAL_FRAME, SPECIAL_LABEL, SPRITES, SUIT_BIG, SUIT_SMALL } from './sprites';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -51,7 +51,10 @@ export function drawCard(x: Ctx, c: Card, ox = 0, oy = 0) {
     x.fillStyle = '#FFF6DA'; x.fillRect(ox + 2, oy + 2, W - 4, H - 4);
     frame('#EADBB0');
     const str = String(c.rank), dw = str.length * 15 + (str.length - 1) * 3;
-    [...str].forEach((d, k) => grid(x, DIGITS_5x7[d], ox + Math.round((W - dw) / 2) + k * 18, oy + 12, 3, { a: ink }));
+    [...str].forEach((d, k) => grid(x, DIGITS_5x7[d], ox + Math.round((W - dw) / 2) + k * 18, oy + 16, 3, { a: ink }));
+    // 왼쪽 위 모서리 표시: 손패가 겹쳐 놓여도 숫자와 무늬를 알아볼 수 있게
+    [...str].forEach((d, k) => grid(x, DIGITS_5x7[d], ox + 7 + k * 6, oy + 7, 1, { a: ink }));
+    grid(x, SUIT_SMALL[c.suit], ox + 7, oy + 16, 1, { a: ink });
     const m = SUIT_BIG[c.suit];
     grid(x, m, ox + Math.round((W - 26) / 2), oy + 44 + Math.round((26 - m.length * 2) / 2), 2, { a: ink });
   } else {

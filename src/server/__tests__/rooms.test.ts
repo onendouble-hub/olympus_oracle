@@ -189,12 +189,29 @@ describe('게임 시작과 진행', () => {
     expect(room.matchViewFor('p1')?.me).toBe(room.pubOf('p1'));
   });
 
-  it('게임 중 나가면 자리는 남고 바로 AI 가 대신한다', () => {
+  it('게임 중 나가면 그 자리는 AI 로 바뀌어 끝까지 진행되고, 다시 들어올 수 없다', () => {
     const { room } = setup();
     room.join('p2', '도윤');
     room.start('p1');
+    const pub = room.pubOf('p2')!;
     room.leave('p2');
     expect(room.seats).toHaveLength(2);
-    expect(room.autoSet().has(room.pubOf('p2')!)).toBe(true);
+    const seat = room.seats.find((s) => s.pub === pub)!;
+    expect(seat.kind).toBe('ai');
+    expect(room.autoSet().has(pub)).toBe(true);
+    expect(room.data.match!.game.players.find((p) => p.id === pub)!.isAI).toBe(true);
+    expect(room.join('p2', '도윤').ok).toBe(false);
+    expect(room.hasHumans).toBe(true);
+  });
+
+  it('게임 중 마지막 사람이 나가면 사람이 없는 방이 된다 (방 닫힘)', () => {
+    const { room } = setup();
+    room.addAi('p1');
+    room.join('p2', '도윤');
+    room.start('p1');
+    room.leave('p1');
+    expect(room.data.hostId).toBe('p2');
+    room.leave('p2');
+    expect(room.hasHumans).toBe(false);
   });
 });

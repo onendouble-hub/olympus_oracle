@@ -40,6 +40,103 @@ export function MuteButton() {
   );
 }
 
+const CARD_PX = 64;
+const GAP_PX = 6;
+
+interface HandProps {
+  cards: Card[];
+  /** 고른 카드 id */
+  picked?: string | null;
+  /** 지금 고를 수 있는지 (내 차례) */
+  active?: boolean;
+  /** 낼 수 있는 카드인지 */
+  legal?: (c: Card) => boolean;
+  /** 고를 수 없는 카드를 흐리게 보여 줄지 (카드 내기 단계) */
+  dim?: boolean;
+  onPick?: (id: string | null) => void;
+}
+
+/**
+ * 손패를 한 줄로 놓는다. 카드가 많아 화면 폭을 넘으면 서로 겹치게 해서 아래 영역 높이가 그대로다.
+ * 손가락(또는 마우스)을 누른 채 좌우로 끌면 그 아래 카드가 들리고 크게 미리 보이며, 손을 떼면 그 카드를 고른다.
+ * 겹친 좁은 카드도 정확히 고를 수 있다. 키보드로는 Tab 으로 옮기고 Enter 로 고른다.
+ */
+function Hand({ cards, picked = null, active = false, legal = () => false, dim = false, onPick }: HandProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(0);
+  const [aim, setAim] = useState<number | null>(null);
+  const dragging = useRef(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el);
+    setW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const n = cards.length;
+  const step = n <= 1 || !w ? GAP_PX : Math.min(GAP_PX, Math.floor((w - n * CARD_PX) / (n - 1)));
+  const total = n * CARD_PX + Math.max(0, n - 1) * step;
+  const startX = (w - total) / 2;
+
+  const indexAt = (clientX: number) => {
+    const el = ref.current;
+    if (!el || n === 0) return null;
+    const x = clientX - el.getBoundingClientRect().left - startX;
+    return Math.max(0, Math.min(n - 1, Math.floor(x / (CARD_PX + step))));
+  };
+  const usable = (c: Card | undefined) => !!c && active && legal(c);
+  const choose = (i: number | null) => {
+    const c = i === null ? undefined : cards[i];
+    if (!c || !usable(c) || !onPick) return;
+    onPick(picked === c.id ? null : c.id);
+    sfx.select();
+  };
+  const moveAim = (i: number | null) => setAim((prev) => { if (i !== prev && i !== null) sfx.tick(); return i; });
+
+  return (
+    <div ref={ref} className={`hand${step < 0 ? ' fan' : ''}`} style={{ ['--step' as string]: `${step}px` }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || n === 0) return;
+        dragging.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        moveAim(indexAt(e.clientX));
+      }}
+      onPointerMove={(e) => { if (dragging.current) moveAim(indexAt(e.clientX)); }}
+      onPointerUp={(e) => {
+        if (!dragging.current) return;
+        dragging.current = false;
+        const i = indexAt(e.clientX);
+        setAim(null);
+        choose(i);
+      }}
+      onPointerCancel={() => { dragging.current = false; setAim(null); }}
+    >
+      {cards.map((c, i) => {
+        const ok = usable(c);
+        return (
+          <button key={c.id} type="button" className={`hand-card${aim === i ? ' aim' : ''}`} tabIndex={active ? 0 : -1}
+            aria-disabled={dim ? !ok : undefined} aria-pressed={picked === c.id}
+            aria-label={cardName(c) + (dim && !ok ? ', 지금 낼 수 없음' : '')}
+            // 마우스 · 터치는 위의 끌어서 고르기가 맡고, 키보드(Enter · Space)만 여기서 처리한다
+            onClick={(e) => { if (e.detail === 0) choose(i); }}>
+            <PixelCard card={c} />
+          </button>
+        );
+      })}
+      {aim !== null && cards[aim] && (
+        // 미리 보기는 화면 밖으로 잘리지 않게 양 끝에서 멈춘다 (가로 128px)
+        <div className="hand-preview" style={{ left: Math.round(Math.max(68, Math.min(w - 68, startX + aim * (CARD_PX + step) + CARD_PX / 2))) }} aria-hidden="true">
+          <PixelCard card={cards[aim]} scale={4} />
+          <span className={dim && !usable(cards[aim]) ? 'no' : ''}>
+            {cardName(cards[aim])}{dim && !usable(cards[aim]) ? ' · 낼 수 없음' : active && legal(cards[aim]) ? ' · 손을 떼면 선택' : ''}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BonusRow({ bonus, who, index }: { bonus: Bonus; who: string; index: number }) {
   const info = BONUS_INFO[bonus.name];
   const n = Math.max(1, Math.round(bonus.points / info.unit));
@@ -97,12 +194,16 @@ export interface GameScreenProps {
   standIn?: PlayerId[];
   /** GAME OVER 아래에 놓을 버튼 */
   endActions: ReactNode;
+  /** 게임 중 나가기. 확인 창에 보여 줄 안내 문구와 함께 */
+  onExit?: () => void;
+  exitNote?: string;
   footer?: ReactNode;
 }
 
 /** 게임 화면 (혼자 연습과 멀티플레이가 함께 쓴다). 진행은 바깥에서 하고, 여기서는 그리기와 입력만 맡는다. */
 export function GameScreen(props: GameScreenProps) {
-  const { game, me, left, turnLeft, roundLeft, onBid, onPlay, onExpire, colorOf, bidDone = [], standIn = [], endActions, footer } = props;
+  const { game, me, left, turnLeft, roundLeft, onBid, onPlay, onExpire, colorOf, bidDone = [], standIn = [], endActions, footer, onExit, exitNote } = props;
+  const [askExit, setAskExit] = useState(false);
   const [bid, setBid] = useState<number | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [introRound, setIntroRound] = useState<number | null>(null);
@@ -197,8 +298,24 @@ export function GameScreen(props: GameScreenProps) {
           <span className="hud-label">내 점수</span>
           <b className="mono">{game.scores[me]}</b>
         </div>
-        <MuteButton />
+        <div className="hud-tools">
+          <MuteButton />
+          {onExit && <button type="button" className="exit-btn mono" onClick={() => { sfx.click(); setAskExit(true); }}>나가기</button>}
+        </div>
       </header>
+
+      {askExit && onExit && (
+        <div className="modal-back" role="presentation" onClick={() => setAskExit(false)}>
+          <div className="modal panel px" role="alertdialog" aria-modal="true" aria-labelledby="exit-title" onClick={(e) => e.stopPropagation()}>
+            <b id="exit-title" className="title">게임에서 나갈까요?</b>
+            <p className="note" style={{ fontSize: 14, margin: 0 }}>{exitNote ?? '진행 중인 게임에서 나가요.'}</p>
+            <div className="modal-actions">
+              <button type="button" className="btn ghost px" autoFocus onClick={() => setAskExit(false)}>계속하기</button>
+              <button type="button" className="btn px danger" onClick={() => { setAskExit(false); onExit(); }}>나가기</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="players" style={{ ['--n' as string]: game.players.length }}>
         {game.players.map((p) => (
@@ -228,8 +345,8 @@ export function GameScreen(props: GameScreenProps) {
             {hurry ? <span className="hurry-msg mono" role="alert">빨리 선언하세요!</span> : <span>손패 {hand.length}장 · 0~{game.round}</span>}
           </div>
           {myBidPending && left !== null && <TimeBar left={left} total={TURN_SECONDS} hurry={hurry} label="승리 선언" />}
-          <div className="hand">{hand.map((c) => <PixelCard key={c.id} card={c} />)}</div>
-          <div className="bids" role="radiogroup" aria-label="승리 선언 수">
+          <Hand cards={hand} />
+          <div className={`bids${game.round >= 6 ? ' many' : ''}`} role="radiogroup" aria-label="승리 선언 수" style={{ ['--chips' as string]: Math.max(6, game.round + 1) }}>
             {Array.from({ length: game.round + 1 }, (_, n) => (
               <button key={n} type="button" role="radio" aria-checked={bid === n} className="chip px" disabled={!myBidPending} onClick={() => { setBid(n); sfx.select(); }}>{n}</button>
             ))}
@@ -258,18 +375,7 @@ export function GameScreen(props: GameScreenProps) {
             {hurry ? <span className="hurry-msg mono" role="alert">빨리 내세요!</span> : <span>승리 {game.won[me]} / 선언 {game.bids[me]}{myTurn ? ' · 내 차례' : ''}</span>}
           </div>
           {myTurn && left !== null && <TimeBar left={left} total={TURN_SECONDS} hurry={hurry} label="카드 내기" />}
-          <div className="hand">
-            {hand.map((c) => {
-              const ok = myTurn && isLegal(c);
-              return (
-                <button key={c.id} type="button" className="hand-card" aria-disabled={!ok} aria-pressed={pick === c.id}
-                  aria-label={cardName(c) + (ok ? '' : ', 지금 낼 수 없음')}
-                  onClick={() => { if (ok) { setPick(pick === c.id ? null : c.id); sfx.select(); } }}>
-                  <PixelCard card={c} />
-                </button>
-              );
-            })}
-          </div>
+          <Hand cards={hand} picked={pick} active={myTurn} legal={isLegal} dim onPick={setPick} />
           <button type="button" className="btn px" disabled={!myTurn || !pick} onClick={() => pick && onPlay(pick)}>
             {!myTurn ? (now ? `${name(now.id)} 차례` : '턴 결과 확인 중') : pick ? `${cardName(hand.find((c) => c.id === pick)!)} 내기` : '낼 카드를 고르세요'}
           </button>

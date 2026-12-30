@@ -95,10 +95,20 @@ export class RoomState {
 
   leave(playerId: string) {
     if (this.data.status === 'playing') {
-      // 게임 중에는 자리를 비울 수 없으니 바로 AI 가 대신하게 한다
+      // 게임 중에 나가면 그 자리는 끝까지 AI 가 이어서 둔다 (다시 들어올 수 없다).
+      // 남은 사람이 없으면 hasHumans 가 false 가 되어 방이 닫힌다.
       const seat = this.data.seats.find((s) => s.id === playerId);
-      if (seat) { seat.connected = false; seat.disconnectedAt = this.now() - TAKEOVER_MS; }
-      if (this.data.hostId === playerId) this.passHost();
+      if (!seat) return;
+      const pick = AI_POOL[this.data.aiSeq % AI_POOL.length];
+      this.data.aiSeq += 1;
+      seat.kind = 'ai';
+      seat.persona = pick.persona;
+      seat.id = `ai-left-${seat.pub}`;
+      seat.connected = true;
+      delete seat.disconnectedAt;
+      const p = this.data.match?.game.players.find((x) => x.id === seat.pub);
+      if (p) { p.isAI = true; p.persona = pick.persona; }
+      if (this.hasHumans && (this.data.hostId === playerId || !this.connectedHost())) this.passHost();
       return;
     }
     this.data.seats = this.data.seats.filter((s) => s.id !== playerId);

@@ -287,6 +287,14 @@ export const SUIT_BIG: Record<Suit, string[]> = {
   club: ['.....aaa.....', '....aaaaa....', '....aaaaa....', '.aa..aaa..aa.', 'aaaa.aaa.aaaa', 'aaaaaaaaaaaaa', 'aaaaaaaaaaaaa', '.aa..aaa..aa.', '......a......', '.....aaa.....', '....aaaaa....', '....aaaaa....'],
 };
 
+/** 카드 왼쪽 위 모서리용 작은 무늬 (손패가 겹쳐도 보이게) */
+export const SUIT_SMALL: Record<Suit, string[]> = {
+  heart: ['.a.a.', 'aaaaa', 'aaaaa', '.aaa.', '..a..'],
+  diamond: ['..a..', '.aaa.', 'aaaaa', '.aaa.', '..a..'],
+  spade: ['..a..', '.aaa.', 'aaaaa', '..a..', '.aaa.'],
+  club: ['.aaa.', 'aaaaa', 'aaaaa', '..a..', '.aaa.'],
+};
+
 /** 특수 카드 위쪽 영문 이름용 3×5 글자 */
 export const LETTERS_3x5: Record<string, string[]> = {
   A: ['010', '101', '111', '101', '101'], C: ['011', '100', '100', '100', '011'], D: ['110', '101', '101', '101', '110'],

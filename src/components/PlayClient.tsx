@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { advance, aiBid, aiPlay, createGame, currentPlayer, effectMs, legalCards, playCard, strength, submitBid } from '@/game';
 import type { GameState, Persona, Player } from '@/game';
@@ -37,6 +37,7 @@ function useCountdown(active: boolean, key: string, seconds: number, onDone?: ()
 /** 혼자 연습: 브라우저 안에서 AI 와 게임을 진행한다. */
 export function PlayClient() {
   const params = useSearchParams();
+  const router = useRouter();
   const [game, setGame] = useState<GameState | null>(null);
 
   // 게임 만들기 (브라우저에서만: 셔플 시드가 매번 달라야 해서)
@@ -100,6 +101,8 @@ export function PlayClient() {
       game={game} me={ME} left={left} turnLeft={turnLeft} roundLeft={roundLeft}
       onBid={onBid} onPlay={onPlay} onExpire={onExpire} colorOf={colorOf}
       endActions={<Link href="/lobby" className="btn px link-btn">로비로</Link>}
+      onExit={() => router.push('/lobby')}
+      exitNote="진행 중인 연습 게임은 저장되지 않고 사라져요."
       footer={<p className="note">혼자 연습 · AI와 대전</p>}
     />
   );

@@ -128,7 +128,7 @@ export function RoomClient() {
 
   // 진행 중인 게임(또는 막 끝난 게임 결과)이 있으면 게임 화면을 보여 준다
   if (match && match.me && (room.status === 'playing' || dismissed !== match.id)) {
-    return <MatchClient view={match} send={send} onDismiss={() => setDismissed(match.id)} />;
+    return <MatchClient view={match} send={send} onDismiss={() => setDismissed(match.id)} onExit={() => void leave()} />;
   }
 
   const isHost = room.hostId === me;
