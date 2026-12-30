@@ -1,6 +1,7 @@
-import type { Persona } from '../game/types';
+import { type MatchData, type MatchView, bid as matchBid, nextWakeAt as matchWake, play as matchPlay, startMatch, tick as matchTick, viewFor } from '../game/match';
+import type { Persona, Player } from '../game/types';
 import {
-  CODE_ALPHABET, CODE_LENGTH, MAX_SEATS, cleanName,
+  CODE_ALPHABET, CODE_LENGTH, MAX_SEATS, MIN_PLAYERS, cleanName,
   type RoomStatus, type RoomSummary, type RoomView, type SeatKind,
 } from '../net/protocol';
 
@@ -17,8 +18,18 @@ export const AI_POOL: { name: string; persona: Persona }[] = [
   { name: '아르테미스', persona: 'athena' },
 ];
 
+/** 게임 중 접속이 끊긴 사람을 AI 가 대신하기까지 기다리는 시간 */
+export const TAKEOVER_MS = 10_000;
+/** 게임 중 모두 끊긴 채 이만큼 지나면 방을 닫는다 */
+export const ABANDON_MS = 60_000;
+
+const newPub = () => Math.random().toString(36).slice(2, 10);
+
 export interface Seat {
+  /** 플레이어 비밀 id (브라우저에 저장된 값). 다른 사람에게는 보내지 않는다 */
   id: string;
+  /** 화면에 보내는 공개 id. 게임 안의 플레이어 id 로도 쓴다 */
+  pub: string;
   name: string;
   kind: SeatKind;
   persona?: Persona;
@@ -35,6 +46,8 @@ export interface RoomData {
   seats: Seat[];
   createdAt: number;
   aiSeq: number;
+  /** 진행 중이거나 막 끝난 게임 */
+  match?: MatchData;
 }
 
 export type Result = { ok: true } | { ok: false; error: string };
@@ -52,7 +65,7 @@ export class RoomState {
     const t = now();
     return new RoomState({
       code, status: 'waiting', anonymous: false, hostId, createdAt: t, aiSeq: 0,
-      seats: [{ id: hostId, name, kind: 'human', connected: false, disconnectedAt: t }],
+      seats: [{ id: hostId, pub: newPub(), name, kind: 'human', connected: false, disconnectedAt: t }],
     }, now);
   }
 
@@ -75,12 +88,19 @@ export class RoomState {
     if (!name) return fail('닉네임을 입력해 주세요.');
     if (this.data.status !== 'waiting') return fail('이미 게임이 시작된 방이에요.');
     if (this.data.seats.length >= MAX_SEATS) return fail(`자리가 다 찼어요 (최대 ${MAX_SEATS}명).`);
-    this.data.seats.push({ id: playerId, name: this.uniqueName(name, playerId), kind: 'human', connected: true });
+    this.data.seats.push({ id: playerId, pub: newPub(), name: this.uniqueName(name, playerId), kind: 'human', connected: true });
     if (!this.connectedHost()) this.passHost();
     return OK;
   }
 
   leave(playerId: string) {
+    if (this.data.status === 'playing') {
+      // 게임 중에는 자리를 비울 수 없으니 바로 AI 가 대신하게 한다
+      const seat = this.data.seats.find((s) => s.id === playerId);
+      if (seat) { seat.connected = false; seat.disconnectedAt = this.now() - TAKEOVER_MS; }
+      if (this.data.hostId === playerId) this.passHost();
+      return;
+    }
     this.data.seats = this.data.seats.filter((s) => s.id !== playerId);
     if (this.hasHumans && (this.data.hostId === playerId || !this.connectedHost())) this.passHost();
   }
@@ -96,8 +116,16 @@ export class RoomState {
 
   /** 대기실에서 오래 끊긴 사람을 내보낸다. 바뀌었으면 true */
   sweep(graceMs: number): boolean {
-    if (this.data.status !== 'waiting') return false;
     const t = this.now();
+    if (this.data.status === 'playing') {
+      const humans = this.data.seats.filter((s) => s.kind === 'human');
+      if (humans.every((s) => !s.connected && t - (s.disconnectedAt ?? t) >= ABANDON_MS)) {
+        this.data.status = 'waiting';
+        this.data.seats = this.data.seats.filter((s) => s.kind !== 'human');
+        return true;
+      }
+      return false;
+    }
     const gone = this.data.seats.filter((s) => s.kind === 'human' && !s.connected && t - (s.disconnectedAt ?? t) >= graceMs);
     if (gone.length === 0) return false;
     for (const s of gone) this.leave(s.id);
@@ -106,8 +134,86 @@ export class RoomState {
 
   /** 다음에 sweep 해야 할 시각. 끊긴 사람이 없으면 null */
   nextSweepAt(graceMs: number): number | null {
-    const times = this.data.seats.filter((s) => s.kind === 'human' && !s.connected).map((s) => (s.disconnectedAt ?? this.now()) + graceMs);
+    const wait = this.data.status === 'playing' ? ABANDON_MS : graceMs;
+    const times = this.data.seats.filter((s) => s.kind === 'human' && !s.connected).map((s) => (s.disconnectedAt ?? this.now()) + wait);
     return times.length ? Math.min(...times) : null;
+  }
+
+  // ── 게임 ─────────────────────────────────────────────
+
+  pubOf(playerId: string): string | null {
+    return this.data.seats.find((s) => s.id === playerId)?.pub ?? null;
+  }
+
+  start(playerId: string): Result {
+    const bad = this.checkHost(playerId);
+    if (bad) return bad;
+    if (this.data.seats.length < MIN_PLAYERS) return fail(`${MIN_PLAYERS}명 이상이어야 시작할 수 있어요.`);
+    const players: Player[] = this.data.seats.map((s) => ({ id: s.pub, name: s.name, isAI: s.kind === 'ai', persona: s.persona }));
+    this.data.match = startMatch(players, { anonymous: this.data.anonymous, now: this.now() });
+    this.data.status = 'playing';
+    return OK;
+  }
+
+  bid(playerId: string, value: number): Result {
+    const m = this.activeMatch();
+    const pub = this.pubOf(playerId);
+    if (!m || !pub) return fail('진행 중인 게임이 없어요.');
+    return matchBid(m, pub, value, this.now());
+  }
+
+  play(playerId: string, cardId: string): Result {
+    const m = this.activeMatch();
+    const pub = this.pubOf(playerId);
+    if (!m || !pub) return fail('진행 중인 게임이 없어요.');
+    return matchPlay(m, pub, cardId, this.now());
+  }
+
+  /** 지금 자동으로 둘 자리: AI, 그리고 끊긴 지 10초가 지난 사람 */
+  autoSet(): Set<string> {
+    const t = this.now();
+    return new Set(this.data.seats
+      .filter((s) => s.kind === 'ai' || (!s.connected && t - (s.disconnectedAt ?? t) >= TAKEOVER_MS))
+      .map((s) => s.pub));
+  }
+
+  /** 시간을 진행한다. 바뀌었으면 true */
+  tick(): boolean {
+    const m = this.activeMatch();
+    if (!m) return false;
+    const changed = matchTick(m, this.now(), this.autoSet());
+    if (m.game.phase === 'gameOver') this.data.status = 'waiting';
+    return changed;
+  }
+
+  /** 다음에 깨어나야 할 시각 (게임 진행, AI 대신 시작, 끊긴 사람 정리 중 가장 이른 것) */
+  wakeAt(graceMs: number): number | null {
+    const times: number[] = [];
+    const sweep = this.nextSweepAt(graceMs);
+    if (sweep !== null) times.push(sweep);
+    const m = this.activeMatch();
+    if (m) {
+      const w = matchWake(m, this.autoSet());
+      if (w !== null) times.push(w);
+      const t = this.now();
+      for (const s of this.data.seats) {
+        if (s.kind === 'human' && !s.connected && s.disconnectedAt !== undefined && t - s.disconnectedAt < TAKEOVER_MS) times.push(s.disconnectedAt + TAKEOVER_MS);
+      }
+    }
+    return times.length ? Math.min(...times) : null;
+  }
+
+  /** 이 사람에게 보낼 게임 화면. 게임이 없으면 null */
+  matchViewFor(playerId: string): MatchView | null {
+    const m = this.data.match;
+    if (!m) return null;
+    const auto = this.autoSet();
+    const standIn = this.data.seats.filter((s) => s.kind === 'human' && auto.has(s.pub)).map((s) => s.pub);
+    return viewFor(m, this.pubOf(playerId), this.now(), standIn);
+  }
+
+  private activeMatch(): MatchData | null {
+    return this.data.status === 'playing' && this.data.match ? this.data.match : null;
   }
 
   addAi(playerId: string): Result {
@@ -117,17 +223,17 @@ export class RoomState {
     const used = new Set(this.data.seats.map((s) => s.name));
     const pick = AI_POOL.find((a) => !used.has(a.name)) ?? AI_POOL[this.data.aiSeq % AI_POOL.length];
     this.data.aiSeq += 1;
-    this.data.seats.push({ id: `ai-${this.data.aiSeq}`, name: this.uniqueName(pick.name, ''), kind: 'ai', persona: pick.persona, connected: true });
+    this.data.seats.push({ id: `ai-${this.data.aiSeq}`, pub: newPub(), name: this.uniqueName(pick.name, ''), kind: 'ai', persona: pick.persona, connected: true });
     return OK;
   }
 
   removeSeat(playerId: string, seatId: string): Result {
     const bad = this.checkHost(playerId);
     if (bad) return bad;
-    const seat = this.data.seats.find((s) => s.id === seatId);
+    const seat = this.data.seats.find((s) => s.pub === seatId);
     if (!seat) return fail('그 자리를 찾을 수 없어요.');
     if (seat.kind !== 'ai') return fail('AI 자리만 뺄 수 있어요.');
-    this.data.seats = this.data.seats.filter((s) => s.id !== seatId);
+    this.data.seats = this.data.seats.filter((s) => s !== seat);
     return OK;
   }
 
@@ -141,8 +247,8 @@ export class RoomState {
   view(): RoomView {
     const d = this.data;
     return {
-      code: d.code, status: d.status, anonymous: d.anonymous, hostId: d.hostId,
-      seats: d.seats.map((s) => ({ id: s.id, name: s.name, kind: s.kind, persona: s.persona, connected: s.connected, host: s.id === d.hostId })),
+      code: d.code, status: d.status, anonymous: d.anonymous, hostId: this.pubOf(d.hostId) ?? '',
+      seats: d.seats.map((s) => ({ id: s.pub, name: s.name, kind: s.kind, persona: s.persona, connected: s.connected, host: s.id === d.hostId })),
     };
   }
 

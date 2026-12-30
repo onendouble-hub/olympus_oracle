@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_SEATS, isValidCode, normalizeCode } from '@/net/protocol';
-import { LobbyRegistry, RoomState } from '../rooms';
+import { LobbyRegistry, RoomState, TAKEOVER_MS } from '../rooms';
 
 function setup(name = '하늘') {
   let t = 1_000;
@@ -108,7 +108,7 @@ describe('방장 설정', () => {
     room.addAi('p1');
     const ai = room.seats.filter((s) => s.kind === 'ai');
     expect(ai.map((s) => s.name)).toEqual(['아테나', '아레스']);
-    expect(room.removeSeat('p1', ai[0].id).ok).toBe(true);
+    expect(room.removeSeat('p1', ai[0].pub).ok).toBe(true);
     expect(room.seats.filter((s) => s.kind === 'ai').map((s) => s.name)).toEqual(['아레스']);
   });
 
@@ -123,7 +123,8 @@ describe('방장 설정', () => {
     room.join('p2', '도윤');
     expect(room.addAi('p2')).toEqual({ ok: false, error: '방장만 할 수 있어요.' });
     expect(room.setAnonymous('p2', true).ok).toBe(false);
-    expect(room.removeSeat('p1', 'p2').ok).toBe(false);
+    expect(room.removeSeat('p1', room.pubOf('p2')!).ok).toBe(false);
+    expect(room.view().seats.some((s) => s.id === 'p2')).toBe(false); // 비밀 id 는 화면에 보내지 않는다
     expect(room.setAnonymous('p1', true).ok).toBe(true);
     expect(room.view().anonymous).toBe(true);
   });
@@ -151,5 +152,49 @@ describe('로비 방 목록', () => {
     expect(reg.list()[1]).toEqual({ code: 'ABC234', host: '하늘', players: 2, humans: 1, max: MAX_SEATS, anonymous: false, status: 'waiting' });
     reg.remove('XYZ789');
     expect(reg.list().map((r) => r.code)).toEqual(['ABC234']);
+  });
+});
+
+describe('게임 시작과 진행', () => {
+  it('방장만, 2명 이상일 때 시작할 수 있다', () => {
+    const { room } = setup();
+    expect(room.start('p1').ok).toBe(false);
+    room.join('p2', '도윤');
+    expect(room.start('p2').ok).toBe(false);
+    expect(room.start('p1').ok).toBe(true);
+    expect(room.data.status).toBe('playing');
+    expect(room.join('p3', '늦은사람').ok).toBe(false);
+  });
+
+  it('끊긴 사람은 10초 뒤 AI 가 대신하고, 시간만으로 게임이 끝나면 대기실로 돌아간다', () => {
+    const { room, clock } = setup();
+    room.addAi('p1');
+    room.join('p2', '도윤');
+    room.start('p1');
+    room.disconnect('p2');
+    const p2 = room.pubOf('p2')!;
+    expect(room.autoSet().has(p2)).toBe(false);
+    clock.advance(TAKEOVER_MS);
+    expect(room.autoSet().has(p2)).toBe(true);
+    room.join('p2', '도윤');
+    expect(room.autoSet().has(p2)).toBe(false);
+    for (let i = 0; i < 3000 && room.data.status === 'playing'; i++) {
+      const w = room.wakeAt(30_000);
+      if (w === null) break;
+      clock.advance(Math.max(0, w - clock.now()));
+      room.tick();
+    }
+    expect(room.data.status).toBe('waiting');
+    expect(room.data.match?.game.phase).toBe('gameOver');
+    expect(room.matchViewFor('p1')?.me).toBe(room.pubOf('p1'));
+  });
+
+  it('게임 중 나가면 자리는 남고 바로 AI 가 대신한다', () => {
+    const { room } = setup();
+    room.join('p2', '도윤');
+    room.start('p1');
+    room.leave('p2');
+    expect(room.seats).toHaveLength(2);
+    expect(room.autoSet().has(room.pubOf('p2')!)).toBe(true);
   });
 });

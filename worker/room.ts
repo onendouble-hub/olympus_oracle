@@ -54,6 +54,9 @@ export class Room extends Server<Env> {
       return;
     }
     const r = req.type === 'addAi' ? this.room.addAi(playerId)
+      : req.type === 'start' ? this.room.start(playerId)
+      : req.type === 'bid' ? this.room.bid(playerId, Number(req.value))
+      : req.type === 'play' ? this.room.play(playerId, String(req.cardId))
       : req.type === 'removeSeat' ? this.room.removeSeat(playerId, String(req.seatId))
       : req.type === 'setAnonymous' ? this.room.setAnonymous(playerId, Boolean(req.value))
       : { ok: false as const, error: '알 수 없는 요청이에요.' };
@@ -74,7 +77,9 @@ export class Room extends Server<Env> {
 
   async onAlarm() {
     if (!this.room) return;
-    if (this.room.sweep(WAITING_GRACE_MS)) await this.changed();
+    const played = this.room.tick();
+    const swept = this.room.sweep(WAITING_GRACE_MS);
+    if (played || swept) await this.changed();
     else await this.scheduleSweep();
   }
 
@@ -92,8 +97,13 @@ export class Room extends Server<Env> {
     }
     await this.save();
     await this.scheduleSweep();
-    const msg: RoomMessage = { type: 'state', room: room.view() };
-    this.broadcast(JSON.stringify(msg));
+    // 사람마다 자기 손패만 들어 있는 화면을 따로 보낸다
+    const view = room.view();
+    for (const c of this.getConnections<ConnState>()) {
+      const pid = c.state?.playerId;
+      if (!pid) continue;
+      this.send(c, { type: 'state', room: view, you: room.pubOf(pid), match: room.matchViewFor(pid) });
+    }
     await lobby.update(room.summary());
   }
 
@@ -101,8 +111,9 @@ export class Room extends Server<Env> {
     if (this.room) await this.ctx.storage.put('room', this.room.data);
   }
 
+  /** 다음 할 일(게임 진행 · AI 대신 · 끊긴 사람 정리) 시각에 알람을 맞춘다 */
   private async scheduleSweep() {
-    const at = this.room?.nextSweepAt(WAITING_GRACE_MS);
+    const at = this.room?.wakeAt(WAITING_GRACE_MS);
     if (at) await this.ctx.storage.setAlarm(at);
     else await this.ctx.storage.deleteAlarm();
   }

@@ -2,9 +2,11 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PERSONAS } from '@/game/ai';
+import type { MatchView } from '@/game/match';
 import { connectRoom, getPlayerId, getSavedName, onConnection, saveName, type NoId } from '@/net/client';
+import { MatchClient } from './MatchClient';
 import { MAX_SEATS, MIN_PLAYERS, NAME_MAX, cleanName, normalizeCode, type RoomMessage, type RoomRequest, type RoomView, type SeatView } from '@/net/protocol';
 
 const SEAT_COLORS = ['#3479B4', '#A0692F', '#2F8A59', '#6A44A3', '#8E4A24', '#A63A5C'];
@@ -17,7 +19,9 @@ export function RoomClient() {
   const params = useSearchParams();
   const code = normalizeCode(params.get('code') ?? '');
 
-  const [me, setMe] = useState('');
+  const [me, setMe] = useState(''); // 내 공개 자리 id (서버가 알려 준다)
+  const [match, setMatch] = useState<MatchView | null>(null);
+  const [dismissed, setDismissed] = useState('');
   const [name, setName] = useState('');
   const [nick, setNick] = useState<string | null>(null); // 이 닉네임으로 접속한다
   const [room, setRoom] = useState<RoomView | null>(null);
@@ -28,7 +32,6 @@ export function RoomClient() {
   const conn = useRef<Conn | null>(null);
 
   useEffect(() => {
-    setMe(getPlayerId());
     const saved = getSavedName();
     setName(saved);
     setNick(saved || '');
@@ -42,7 +45,7 @@ export function RoomClient() {
     const onMsg = (e: MessageEvent) => {
       let msg: RoomMessage;
       try { msg = JSON.parse(String(e.data)); } catch { return; }
-      if (msg.type === 'state') setRoom(msg.room);
+      if (msg.type === 'state') { setRoom(msg.room); setMe(msg.you ?? ''); setMatch(msg.match); }
       if (msg.type === 'fatal') { setFatal(msg.error); c.socket.close(); }
     };
     c.socket.addEventListener('message', onMsg);
@@ -50,11 +53,15 @@ export function RoomClient() {
     return () => { off(); c.socket.removeEventListener('message', onMsg); c.socket.close(); conn.current = null; };
   }, [code, nick]);
 
+  const send = useCallback(async (req: NoId<RoomRequest>) => {
+    const c = conn.current;
+    if (!c) return { ok: false, error: '서버에 연결되어 있지 않아요.' };
+    return c.request(req);
+  }, []);
+
   const act = async (req: NoId<RoomRequest>) => {
     setError('');
-    const c = conn.current;
-    if (!c) return;
-    const r = await c.request(req);
+    const r = await send(req);
     if (!r.ok) setError(r.error ?? '요청에 실패했어요.');
   };
 
@@ -119,6 +126,11 @@ export function RoomClient() {
     return <main className="app"><p className="note" style={{ marginTop: 40 }}>{connected ? '방에 들어가는 중…' : '서버에 연결하는 중…'}</p></main>;
   }
 
+  // 진행 중인 게임(또는 막 끝난 게임 결과)이 있으면 게임 화면을 보여 준다
+  if (match && match.me && (room.status === 'playing' || dismissed !== match.id)) {
+    return <MatchClient view={match} send={send} onDismiss={() => setDismissed(match.id)} />;
+  }
+
   const isHost = room.hostId === me;
   const count = room.seats.length;
   const empty = MAX_SEATS - count;
@@ -171,9 +183,9 @@ export function RoomClient() {
       <div className="room-bottom">
         {isHost ? (
           <>
-            <button type="button" className="btn px" disabled title="게임 진행은 다음 단계에서 연결돼요">게임 시작</button>
+            <button type="button" className="btn px" disabled={!canStart || !connected} onClick={() => act({ type: 'start' })}>게임 시작</button>
             <p className="note">
-              {canStart ? '게임 진행은 다음 단계에서 연결돼요.' : `${MIN_PLAYERS}명 이상이어야 시작할 수 있어요. AI를 추가해 보세요.`}
+              {canStart ? `${count}명으로 시작해요. 빈 자리는 비워 둔 채로 진행돼요.` : `${MIN_PLAYERS}명 이상이어야 시작할 수 있어요. AI를 추가해 보세요.`}
             </p>
           </>
         ) : (

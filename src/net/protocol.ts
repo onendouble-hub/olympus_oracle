@@ -1,3 +1,4 @@
+import type { MatchView } from '../game/match';
 import type { Persona } from '../game/types';
 
 /** 실시간 멀티플레이 서버와 브라우저가 주고받는 메시지 형식 */
@@ -53,10 +54,14 @@ export type RoomRequest =
   | { id?: number; type: 'addAi' }
   | { id?: number; type: 'removeSeat'; seatId: string }
   | { id?: number; type: 'setAnonymous'; value: boolean }
-  | { id?: number; type: 'leave' };
+  | { id?: number; type: 'leave' }
+  | { id?: number; type: 'start' }
+  | { id?: number; type: 'bid'; value: number }
+  | { id?: number; type: 'play'; cardId: string };
 
 export type RoomMessage =
-  | { type: 'state'; room: RoomView }
+  /** you: 내 공개 자리 id, match: 진행 중이거나 막 끝난 게임 (내 손패만 들어 있다) */
+  | { type: 'state'; room: RoomView; you: string | null; match: MatchView | null }
   | { type: 'ack'; id: number; ok: boolean; error?: string }
   /** 들어갈 수 없을 때. 받은 뒤 서버가 연결을 끊는다. */
   | { type: 'fatal'; error: string };
